@@ -1,0 +1,11 @@
+# Dependencies
+node_modules/
+
+# Generated at build time by copy-libs.js
+public/lib/
+
+# Cached language data (fetched on demand by the server, or by fetch-langs.js)
+public/tessdata/
+
+# OS / editor noise
+.DS_Store

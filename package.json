@@ -1,0 +1,22 @@
+{
+  "name": "scan-to-text",
+  "version": "1.2.0",
+  "description": "Convert scanned PDF documents to editable text using in-browser OCR.",
+  "main": "server.js",
+  "scripts": {
+    "build": "node copy-libs.js",
+    "postinstall": "node copy-libs.js",
+    "fetch-langs": "node fetch-langs.js",
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "pdfjs-dist": "3.11.174",
+    "tesseract.js": "5.1.0",
+    "tesseract.js-core": "5.1.1",
+    "docx": "8.5.0"
+  }
+}

@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: image-to-text
+    runtime: node
+    plan: free
+    buildCommand: npm run build && npm run fetch-langs
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_OPTIONS
+        value: --max_old_space_size=512
+    autoDeploy: true

@@ -250,6 +250,16 @@
   <script src="lib/pdf.min.js"></script>
   <script src="lib/docx.js"></script>
   <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+    }
+
+    const PDF_RENDER_SCALE = {
+      fast: 1.5,
+      balanced: 2,
+      accurate: 2.5
+    };
+
     // Helper to show status messages
     function showStatus(message, type = 'info') {
       const status = document.getElementById('status');
@@ -325,18 +335,17 @@
         setProgress(30);
         showStatus(`Processing with ${language} language...`, 'info');
 
-        let image;
+        let extractedText;
         if (selectedFile.type === 'application/pdf') {
-          // Extract first page from PDF
-          image = await extractPdfImage(selectedFile);
+          extractedText = await extractPdfText(selectedFile, worker, mode);
         } else {
-          image = selectedFile;
+          const result = await worker.recognize(selectedFile);
+          extractedText = result.data.text;
         }
 
-        const result = await worker.recognize(image);
         setProgress(80);
 
-        window.extractedText = result.data.text;
+        window.extractedText = extractedText.trim();
         document.getElementById('output').textContent = window.extractedText;
         document.getElementById('copyBtn').disabled = false;
         document.getElementById('downloadTxtBtn').disabled = false;
@@ -354,14 +363,84 @@
       }
     });
 
-    // PDF extraction helper
-    async function extractPdfImage(file) {
+    // Render and OCR every page in the PDF, not just the first page.
+    async function extractPdfText(file, worker, mode) {
       const arrayBuffer = await file.arrayBuffer();
-      const pdf = await pdfjsLib.getDocument(arrayBuffer).promise;
-      const page = await pdf.getPage(1);
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const pageTexts = [];
+
+      for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+        showStatus(`Processing PDF page ${pageNumber} of ${pdf.numPages}...`, 'info');
+        const page = await pdf.getPage(pageNumber);
+        let text = '';
+
+        try {
+          text = await extractEmbeddedPdfText(page);
+        } catch (error) {
+          console.warn(`PDF text extraction failed on page ${pageNumber}; falling back to OCR.`, error);
+        }
+
+        if (!hasUsablePdfText(text)) {
+          const canvas = await renderPdfPage(page, PDF_RENDER_SCALE[mode] || PDF_RENDER_SCALE.balanced);
+          const result = await worker.recognize(canvas);
+          text = result.data.text.trim();
+
+          // Release large backing stores as soon as each page has been OCR'd.
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+
+        if (text) {
+          pageTexts.push(pdf.numPages > 1 ? `--- Page ${pageNumber} ---\n${text}` : text);
+        }
+
+        setProgress(30 + Math.round((pageNumber / pdf.numPages) * 50));
+      }
+
+      return pageTexts.join('\n\n');
+    }
+
+    async function extractEmbeddedPdfText(page) {
+      const textContent = await page.getTextContent();
+      const lines = [];
+
+      for (const item of textContent.items) {
+        const text = (item.str || '').trim();
+        if (!text) continue;
+
+        const x = item.transform[4];
+        const y = item.transform[5];
+        const currentLine = lines[lines.length - 1];
+
+        if (!currentLine || Math.abs(currentLine.y - y) > 4) {
+          lines.push({ y, parts: [{ x, text }] });
+        } else {
+          currentLine.parts.push({ x, text });
+        }
+      }
+
+      return lines
+        .sort((a, b) => b.y - a.y)
+        .map((line) => line.parts
+          .sort((a, b) => a.x - b.x)
+          .map((part) => part.text)
+          .join(' '))
+        .join('\n')
+        .trim();
+    }
+
+    function hasUsablePdfText(text) {
+      const normalized = text.trim();
+      if (!normalized) return false;
+
+      const lineCount = normalized.split(/\n+/).filter(Boolean).length;
+      return lineCount > 1 || normalized.length >= 80;
+    }
+
+    async function renderPdfPage(page, scale) {
       const canvas = document.createElement('canvas');
       const context = canvas.getContext('2d');
-      const viewport = page.getViewport({ scale: 2 });
+      const viewport = page.getViewport({ scale });
       canvas.width = viewport.width;
       canvas.height = viewport.height;
       await page.render({ canvasContext: context, viewport }).promise;
